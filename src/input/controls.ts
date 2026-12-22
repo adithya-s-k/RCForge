@@ -21,12 +21,24 @@ export interface AxisBinding {
   deadzone: number;
   expo: number;
 }
+export type ThrottleButtonAction = "up" | "down" | "idle" | "max";
+export type ThrottleButtonBindings = Record<
+  ThrottleButtonAction,
+  number | null
+>;
 export interface ControllerProfile {
   version: 1;
   deviceId: string;
   bindings: Record<Channel, AxisBinding>;
+  throttleButtons?: ThrottleButtonBindings;
 }
 export const channels: Channel[] = ["roll", "pitch", "yaw", "throttle"];
+export const throttleButtonActions: ThrottleButtonAction[] = [
+  "up",
+  "down",
+  "idle",
+  "max",
+];
 export function defaultProfile(id = ""): ControllerProfile {
   const binding = (axis: number, reversed = false): AxisBinding => ({
     axis,
@@ -72,6 +84,9 @@ export function normalizeAxis(
 export function mapGamepad(
   axes: readonly number[],
   profile: ControllerProfile,
+  buttons: readonly { value: number }[] = [],
+  dt = 0,
+  currentThrottle = 0,
 ): Controls {
   const c = {} as Controls;
   for (const ch of channels) {
@@ -81,6 +96,29 @@ export function mapGamepad(
         ? 0
         : normalizeAxis(axes[b.axis], b, ch === "throttle");
   }
+  if (profile.throttleButtons) {
+    const mapped = profile.throttleButtons,
+      pressed = (action: ThrottleButtonAction) => {
+        const index = mapped[action];
+        return index !== null && (buttons[index]?.value ?? 0) > 0.5;
+      };
+    c.throttle = clamp(
+      Number.isFinite(currentThrottle) ? currentThrottle : 0,
+      0,
+      1,
+    );
+    if (pressed("idle")) c.throttle = 0;
+    else if (pressed("max")) c.throttle = 1;
+    else if (pressed("up") !== pressed("down"))
+      c.throttle = clamp(
+        c.throttle +
+          (pressed("up") ? 1 : -1) *
+            (Number.isFinite(dt) ? Math.max(0, dt) : 0) *
+            0.35,
+        0,
+        1,
+      );
+  }
   return cleanControls(c);
 }
 export function validProfile(raw: unknown): raw is ControllerProfile {
@@ -89,6 +127,26 @@ export function validProfile(raw: unknown): raw is ControllerProfile {
   return (
     p.version === 1 &&
     typeof p.deviceId === "string" &&
+    (!p.throttleButtons ||
+      (typeof p.throttleButtons === "object" &&
+        throttleButtonActions.every((action) => {
+          const index = p.throttleButtons?.[action];
+          return (
+            index === null ||
+            (Number.isInteger(index) &&
+              typeof index === "number" &&
+              index >= 0 &&
+              index < 64)
+          );
+        }) &&
+        new Set(
+          throttleButtonActions
+            .map((action) => p.throttleButtons?.[action])
+            .filter((index): index is number => typeof index === "number"),
+        ).size ===
+          throttleButtonActions.filter(
+            (action) => typeof p.throttleButtons?.[action] === "number",
+          ).length)) &&
     channels.every((ch) => {
       const b = p.bindings?.[ch];
       return (
@@ -142,6 +200,7 @@ export class InputManager {
   deviceIndex = -1;
   extraDevices: () => InputDevice[] = () => [];
   private keyboard = { roll: 0, pitch: 0, yaw: 0 };
+  private controllerThrottle = 0;
   private turnAxis: "roll" | "yaw" = "roll";
   /** Only keyboard steering changes for rudder-only trainers. HID mappings stay explicit. */
   setKeyboardTurnAxis(axis: "roll" | "yaw") {
@@ -242,7 +301,15 @@ export class InputManager {
         this.onInterrupt("Controller changed — select and calibrate it");
         return { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
       }
-      return mapGamepad(device.axes, this.profile);
+      const controls = mapGamepad(
+        device.axes,
+        this.profile,
+        device.buttons,
+        dt,
+        this.controllerThrottle,
+      );
+      this.controllerThrottle = controls.throttle;
+      return controls;
     }
     const has = (...codes: string[]) =>
       codes.some(

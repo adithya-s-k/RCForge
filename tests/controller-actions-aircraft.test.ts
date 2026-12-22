@@ -82,4 +82,16 @@ it("hides and disables VTOL shortcuts on other aircraft without losing saved bin
   actions.update(true, { vtol: true });
   expect(perform).toHaveBeenCalledTimes(3);
   expect(actions.bindings).toEqual(saved);
+  device.buttons[0].value = 0;
+  device.buttons[1].value = 0;
+  actions.update(true, { vtol: true });
+  input.profile.throttleButtons = { up: 0, down: 1, idle: 2, max: 3 };
+  actions.update(true, { vtol: true });
+  const count = perform.mock.calls.length;
+  expect(el("controller-actions").innerHTML).not.toContain('value="b0"');
+  expect(el("controller-actions").innerHTML).not.toContain('value="b1"');
+  expect(el("controller-actions").innerHTML).toContain('value="a3+"');
+  device.buttons[0].value = 1;
+  actions.update(true, { vtol: true });
+  expect(perform).toHaveBeenCalledTimes(count);
 });
