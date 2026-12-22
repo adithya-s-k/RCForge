@@ -51,14 +51,14 @@ For launch position, cameras and pilot movement, use [views and flight setup](fl
 
 ### Map the four flight controls
 
-For roll, pitch, yaw and throttle, choose an axis or click **Detect**, then move only that axis within ten seconds. Use **Reverse** if the direction is wrong.
+For roll, pitch, and yaw, choose an axis or click **Detect**, then move only that axis within ten seconds. Use **Reverse** if the direction is wrong. Throttle can use the same axis mapping, or in Gamepad mapping select **Buttons** to assign separate buttons for Up, Down, Idle and Max. Hold Up/Down to adjust power gradually; Idle cuts power and Max sets it to 100%. This mode uses only three calibrated axes, and all four throttle buttons must be distinct.
 
 Selecting an occupied axis swaps the complete bindings, including their physical calibration. Quick-swap buttons exchange roll/yaw or pitch/throttle. Check the live monitor after a swap.
 
 ### Calibrate
 
 1. Center roll, pitch and yaw. Capture neutral; throttle does not need to center.
-2. Start range capture. Sweep every control through its full travel, including throttle low and high.
+2. Start range capture. Sweep every assigned axis through its full travel. Button throttle has no axis range to calibrate.
 3. Check the captured endpoints, then save. **Cancel & restore** returns to the profile from before calibration. Flight stays blocked while calibration is active.
 4. Verify that the centered axes return near zero and throttle reaches 0–100%.
 
@@ -104,7 +104,7 @@ Export/import under **Aircraft trim & profile files** transfers a profile JSON. 
 
 ## Controller shortcuts
 
-Choose the **Shortcuts** tab to assign Start/pause, Restart, Pilot/chase/FPV, Cycle control response, or Settings to a button or an unused axis endpoint. Standard gamepads use PlayStation/Xbox button names; custom adapters retain one-based hardware numbers. The live diagram and pressed-button indicator help identify inputs. Analog flight axes are reserved and cannot trigger shortcuts. Move a switch back before triggering its next action. Holding a button does not repeatedly restart, and connecting with a switch already on does not trigger an action.
+Choose the **Shortcuts** tab to assign Start/pause, Restart, Pilot/chase/FPV, Cycle control response, or Settings to a button or an unused axis endpoint. Standard gamepads use PlayStation/Xbox button names; custom adapters retain one-based hardware numbers. The live diagram and pressed-button indicator help identify inputs. Analog flight axes and buttons assigned to throttle are reserved and cannot trigger shortcuts. Move a switch back before triggering its next action. Holding a button does not repeatedly restart, and connecting with a switch already on does not trigger an action.
 
 For settings navigation assign Next setting, Previous setting, Activate, Decrease and Increase. Focus is outlined; decrease/increase adjusts selected numeric fields or dropdowns. Next/previous can reach all three flight setup tabs; Activate opens the focused tab. Navigation stays inside an open aircraft catalog or guide; focus wraps between its visible controls, and flight commands wait until the dialog is closed. Decrease/increase skips unavailable dropdown options. Shortcuts are stored separately per device in this browser. They do not change transmitter firmware or hardware menus. Leave controls unassigned if the USB adapter does not expose enough inputs. A four-axis simulator adapter may expose no spare switches or buttons.
 

@@ -7,10 +7,12 @@ import {
   saveProfile,
   validProfile,
   channels,
+  throttleButtonActions,
   mapGamepad,
   type Channel,
   type ControllerProfile,
 } from "../input/controls";
+import { buttonName, padStyle } from "../input/presentation";
 import { assignAxis, movedAxis } from "../input/mapping";
 import type { Controls } from "../core/simulation";
 export type InputType = "keyboard" | "gamepad" | "joystick" | "transmitter";
@@ -31,6 +33,9 @@ export class ControllerPage {
     axes: number[];
     until: number;
   } | null = null;
+  private previewThrottle = 0;
+  private previewUpdatedAt = 0;
+  private previewDeviceId = "";
   private dirty = false;
   private initialized = false;
   constructor(
@@ -77,7 +82,7 @@ export class ControllerPage {
           input.profile.bindings[ch].center =
             device.axes[input.profile.bindings[ch].axis] ?? 0;
       this.status(
-        "Neutral captured. Start range capture, then sweep every assigned axis.",
+        `Neutral captured. Start range capture, then sweep every assigned ${input.profile.throttleButtons ? "flight-control axis" : "axis"}.`,
       );
       this.renderBindings();
       this.updateAvailability();
@@ -87,13 +92,14 @@ export class ControllerPage {
       this.interrupt();
       this.calibrating = true;
       for (const ch of channels) {
+        if (ch === "throttle" && input.profile.throttleButtons) continue;
         const b = input.profile.bindings[ch];
         const v = input.selected()!.axes[b.axis] ?? 0;
         b.min = v;
         b.max = v;
       }
       this.status(
-        "Recording travel… sweep all four channels to both endpoints. Save when each range is ready.",
+        `Recording travel… sweep all ${input.profile.throttleButtons ? "three flight-control axes" : "four channels"} to both endpoints. Save when each range is ready.`,
       );
       this.updateAvailability();
     };
@@ -103,6 +109,14 @@ export class ControllerPage {
     $("export-profile").onclick = () => {
       if (!validProfile(input.profile) || this.backup) {
         this.notify("Finish calibration before exporting.");
+        return;
+      }
+      const device = input.selected();
+      if (
+        input.profile.throttleButtons &&
+        (!device || !this.throttleButtonsReady(device))
+      ) {
+        this.notify("Map throttle up, down, idle and max before exporting.");
         return;
       }
       download(
@@ -119,13 +133,25 @@ export class ControllerPage {
         if (file.size > 64000) throw new Error("Setup file is too large");
         const p = JSON.parse(await file.text());
         if (!validProfile(p)) throw new Error("Invalid controller setup");
-        if (new Set(channels.map((ch) => p.bindings[ch].axis)).size !== 4)
-          throw new Error("Setup must assign four different axes");
         const device = input.selected();
         if (!device) throw new Error("Select the target controller first");
-        if (channels.some((ch) => p.bindings[ch].axis >= device.axes.length))
+        const axisChannels = this.axisChannels(p);
+        if (
+          new Set(axisChannels.map((ch) => p.bindings[ch].axis)).size !==
+          axisChannels.length
+        )
+          throw new Error(
+            "Setup must assign different axes to each axis control",
+          );
+        if (
+          axisChannels.some((ch) => p.bindings[ch].axis >= device.axes.length)
+        )
           throw new Error(
             "This setup needs more axes than the selected controller provides",
+          );
+        if (p.throttleButtons && !this.throttleButtonsReady(device, p))
+          throw new Error(
+            "Map throttle up, down, idle and max to four available buttons",
           );
         this.cancel();
         input.profile = { ...p, deviceId: device.id };
@@ -147,6 +173,25 @@ export class ControllerPage {
   private changed() {
     this.dirty = true;
     this.interrupt();
+  }
+  private axisChannels(profile = this.input.profile) {
+    return channels.filter(
+      (ch) => ch !== "throttle" || !profile.throttleButtons,
+    );
+  }
+  private throttleButtonsReady(
+    device: NonNullable<ReturnType<InputManager["selected"]>>,
+    profile = this.input.profile,
+  ) {
+    return (
+      !!profile.throttleButtons &&
+      throttleButtonActions.every((action) => {
+        const index = profile.throttleButtons?.[action];
+        return (
+          index !== null && index !== undefined && index < device.buttons.length
+        );
+      })
+    );
   }
   private swap(a: Channel, b: Channel) {
     if (this.backup) return;
@@ -170,12 +215,19 @@ export class ControllerPage {
     const device = this.input.selected();
     if (!device) return;
     const p = this.input.profile,
-      indices = channels.map((ch) => p.bindings[ch].axis);
+      axisChannels = this.axisChannels(p),
+      indices = axisChannels.map((ch) => p.bindings[ch].axis);
     if (
-      new Set(indices).size !== 4 ||
+      new Set(indices).size !== axisChannels.length ||
       indices.some((i) => i >= device.axes.length)
     ) {
-      this.status("Assign four different, available axes first.");
+      this.status("Assign a different, available axis to each axis control.");
+      return;
+    }
+    if (p.throttleButtons && !this.throttleButtonsReady(device, p)) {
+      this.status(
+        "Map throttle up, down, idle and max to four different buttons.",
+      );
       return;
     }
     if (this.backup && !this.calibrating) {
@@ -184,6 +236,7 @@ export class ControllerPage {
     }
     const candidate = structuredClone(p);
     for (const ch of channels) {
+      if (ch === "throttle" && candidate.throttleButtons) continue;
       const b = candidate.bindings[ch];
       if (
         b.max - b.min < 0.15 ||
@@ -236,6 +289,10 @@ export class ControllerPage {
     $("mapping-title").textContent = keyboard
       ? "Keyboard commands"
       : "Channel mapping";
+    $("mapping-help").textContent =
+      type === "gamepad"
+        ? "Map roll, pitch and yaw to axes; throttle can use an axis or four buttons."
+        : "Detect an axis, then verify its direction.";
     $("connection-help-title").textContent = keyboard
       ? "More keyboard commands"
       : "Connection help";
@@ -306,13 +363,68 @@ export class ControllerPage {
   }
   private renderBindings() {
     const p = this.input.profile,
-      count = Math.max(4, this.input.selected()?.axes.length ?? 0);
+      device = this.input.selected(),
+      count = Math.max(4, device?.axes.length ?? 0),
+      buttonMode = !!p.throttleButtons,
+      standardButtons = device?.mapping === "standard",
+      style = padStyle("auto", device?.id ?? "");
+    const renderButtonOptions = (
+      action: (typeof throttleButtonActions)[number],
+    ) =>
+      `<option value="" ${p.throttleButtons?.[action] === null ? "selected" : ""}>Unassigned</option>${Array.from(
+        { length: device?.buttons.length ?? 0 },
+        (_, i) => {
+          const assigned = throttleButtonActions.some(
+            (other) => other !== action && p.throttleButtons?.[other] === i,
+          );
+          return `<option value="${i}" ${p.throttleButtons?.[action] === i ? "selected" : ""} ${assigned ? "disabled" : ""}>${escape(buttonName(i, style, standardButtons))}</option>`;
+        },
+      ).join("")}`;
     $("bindings").innerHTML = channels
       .map((ch) => {
-        const b = p.bindings[ch];
-        return `<div class="channel-card"><div class="channel-heading"><div><h3>${ch[0].toUpperCase() + ch.slice(1)}</h3><span>${descriptions[ch]}</span></div><output id="value-${ch}">0%</output></div><div class="channel-assignment"><label>INPUT AXIS<select id="axis-${ch}" aria-label="${ch} axis">${Array.from({ length: count }, (_, i) => `<option value="${i}" ${i === b.axis ? "selected" : ""}>Axis ${i + 1}</option>`).join("")}</select></label><button id="detect-${ch}" class="detect-button">◎ Detect ${ch}</button><label class="reverse-toggle"><input id="reverse-${ch}" type="checkbox" aria-label="Reverse ${ch}" ${b.reversed ? "checked" : ""}/>Reverse</label></div><div class="channel-bar"><i id="bar-${ch}"></i></div><details class="response-details"><summary>Response <span>${Math.round(b.deadzone * 100)}% dead zone · ${Math.round(b.expo * 100)}% expo</span></summary><div class="two-col"><label>Dead zone · %<input id="deadzone-${ch}" type="number" min="0" max="20" value="${Math.round(b.deadzone * 100)}" aria-label="${ch} dead zone"/></label><label>Expo · %<input id="expo-${ch}" type="number" min="0" max="80" value="${Math.round(b.expo * 100)}" aria-label="${ch} expo"/></label></div><p class="small muted">${ch === "throttle" ? "Throttle uses endpoint normalization; dead zone and expo apply only to centered flight channels." : "Higher expo softens response near center. Full stick retains full authority."}</p></details></div>`;
+        const b = p.bindings[ch],
+          throttleMode =
+            ch === "throttle" && this.type === "gamepad"
+              ? `<label class="throttle-mode">THROTTLE INPUT<select id="throttle-mode" aria-label="Throttle input"><option value="axis" ${buttonMode ? "" : "selected"}>Axis</option><option value="buttons" ${buttonMode ? "selected" : ""}>Buttons</option></select></label>`
+              : "",
+          buttonMapping =
+            ch === "throttle" && buttonMode
+              ? `<div class="throttle-button-mapping">${throttleButtonActions
+                  .map(
+                    (action) =>
+                      `<label>THROTTLE ${action.toUpperCase()}<select data-throttle-button="${action}" aria-label="Throttle ${action} button">${renderButtonOptions(action)}</select></label>`,
+                  )
+                  .join(
+                    "",
+                  )}<p class="small muted">Hold Up or Down to change power gradually. Idle cuts power; Max sets full power.</p></div>`
+              : "",
+          axisHidden = ch === "throttle" && buttonMode;
+        return `<div class="channel-card"><div class="channel-heading"><div><h3>${ch[0].toUpperCase() + ch.slice(1)}</h3><span>${descriptions[ch]}</span></div><output id="value-${ch}">0%</output></div>${throttleMode}<div class="channel-assignment"${axisHidden ? " hidden" : ""}><label>INPUT AXIS<select id="axis-${ch}" aria-label="${ch} axis">${Array.from({ length: count }, (_, i) => `<option value="${i}" ${i === b.axis ? "selected" : ""}>Axis ${i + 1}</option>`).join("")}</select></label><button id="detect-${ch}" class="detect-button">◎ Detect ${ch}</button><label class="reverse-toggle"><input id="reverse-${ch}" type="checkbox" aria-label="Reverse ${ch}" ${b.reversed ? "checked" : ""}/>Reverse</label></div>${buttonMapping}<div class="channel-bar"><i id="bar-${ch}"></i></div><details class="response-details"><summary>Response <span>${Math.round(b.deadzone * 100)}% dead zone · ${Math.round(b.expo * 100)}% expo</span></summary><div class="two-col"><label>Dead zone · %<input id="deadzone-${ch}" type="number" min="0" max="20" value="${Math.round(b.deadzone * 100)}" aria-label="${ch} dead zone"/></label><label>Expo · %<input id="expo-${ch}" type="number" min="0" max="80" value="${Math.round(b.expo * 100)}" aria-label="${ch} expo"/></label></div><p class="small muted">${ch === "throttle" ? (buttonMode ? "Throttle is controlled by the assigned buttons; axis response settings are unused." : "Throttle uses endpoint normalization; dead zone and expo apply only to centered flight channels.") : "Higher expo softens response near center. Full stick retains full authority."}</p></details></div>`;
       })
       .join("");
+    const throttleMode =
+      document.querySelector<HTMLSelectElement>("#throttle-mode");
+    if (throttleMode)
+      throttleMode.onchange = () => {
+        if (throttleMode.value === "buttons")
+          p.throttleButtons = { up: null, down: null, idle: null, max: null };
+        else delete p.throttleButtons;
+        this.changed();
+        this.renderBindings();
+      };
+    document
+      .querySelectorAll<HTMLSelectElement>("[data-throttle-button]")
+      .forEach((select) => {
+        select.onchange = () => {
+          if (!p.throttleButtons) return;
+          const action = select.dataset
+            .throttleButton as (typeof throttleButtonActions)[number];
+          p.throttleButtons[action] =
+            select.value === "" ? null : Number(select.value);
+          this.changed();
+          this.renderBindings();
+        };
+      });
     for (const ch of channels) {
       $("axis-" + ch).onchange = () => {
         assignAxis(p, ch, Number($<HTMLSelectElement>("axis-" + ch).value));
@@ -373,6 +485,20 @@ export class ControllerPage {
       this.type === "transmitter"
         ? "Choose a connection above. Mapping and calibration appear when your input signal is available."
         : "Connect by USB or Bluetooth, then press a button with this page focused. Mapping and calibration appear once it is detected.";
+    const calibrationInstructions =
+      document.querySelectorAll<HTMLParagraphElement>(
+        ".calibration-flow .cal-step p",
+      );
+    if (calibrationInstructions.length >= 3) {
+      calibrationInstructions[1].textContent = this.input.profile
+        .throttleButtons
+        ? "Sweep all three flight-control axes fully in both directions."
+        : "Sweep all sticks and throttle fully in both directions.";
+      calibrationInstructions[2].textContent = this.input.profile
+        .throttleButtons
+        ? "Confirm all three axis ranges and four throttle buttons below."
+        : "Confirm all four ranges below, then keep this device setup.";
+    }
     for (const id of [
       "save-controller",
       "capture-centers",
@@ -388,9 +514,23 @@ export class ControllerPage {
     $("cancel-calibration").hidden = !this.backup;
     for (const id of ["swap-horizontal", "swap-vertical"])
       $(id).toggleAttribute("disabled", !available || !!this.backup);
+    $("swap-vertical").hidden = !!this.input.profile.throttleButtons;
     for (const ch of channels)
       for (const prefix of ["axis-", "reverse-", "detect-"])
-        $(prefix + ch).toggleAttribute("disabled", !available || !!this.backup);
+        $(prefix + ch).toggleAttribute(
+          "disabled",
+          !available ||
+            !!this.backup ||
+            (ch === "throttle" && !!this.input.profile.throttleButtons),
+        );
+    document
+      .querySelector<HTMLSelectElement>("#throttle-mode")
+      ?.toggleAttribute("disabled", !available || !!this.backup);
+    document
+      .querySelectorAll<HTMLSelectElement>("[data-throttle-button]")
+      .forEach((select) =>
+        select.toggleAttribute("disabled", !available || !!this.backup),
+      );
     $("cal-step-center").classList.toggle("active", !this.centers);
     $("cal-step-range").classList.toggle("active", this.centers);
     $("cal-step-save").classList.toggle("active", this.calibrating);
@@ -456,6 +596,7 @@ export class ControllerPage {
       }
       if (this.calibrating)
         for (const ch of channels) {
+          if (ch === "throttle" && this.input.profile.throttleButtons) continue;
           const b = this.input.profile.bindings[ch],
             v = d.axes[b.axis];
           if (Number.isFinite(v)) {
@@ -463,7 +604,24 @@ export class ControllerPage {
             b.max = Math.max(b.max, v);
           }
         }
-      c = mapGamepad(d.axes, this.input.profile);
+      if (this.previewDeviceId !== d.id) {
+        this.previewDeviceId = d.id;
+        this.previewThrottle = 0;
+        this.previewUpdatedAt = 0;
+      }
+      const now = performance.now(),
+        previewDt = this.previewUpdatedAt
+          ? Math.min(0.1, Math.max(0, (now - this.previewUpdatedAt) / 1000))
+          : 0;
+      this.previewUpdatedAt = now;
+      c = mapGamepad(
+        d.axes,
+        this.input.profile,
+        d.buttons,
+        previewDt,
+        this.previewThrottle,
+      );
+      this.previewThrottle = c.throttle;
       $("device-status").textContent =
         `${d.axes.length} axes · ${d.buttons.length} buttons · ${d.mapping || "Custom HID"} · Connected`;
     } else
@@ -516,10 +674,11 @@ export class ControllerPage {
       .map((ch) => {
         const b = this.input.profile.bindings[ch],
           ready =
-            b.max - b.min >= 0.15 &&
-            (ch === "throttle" ||
-              (b.center - b.min >= 0.05 && b.max - b.center >= 0.05));
-        return `<div><span>${ch}</span><strong>${this.calibrating ? (ready ? "✓ Range captured" : "Move both ways") : "—"}</strong><small>${this.calibrating ? `${b.min.toFixed(2)} → ${b.max.toFixed(2)}` : "Awaiting capture"}</small></div>`;
+            (ch === "throttle" && this.input.profile.throttleButtons) ||
+            (b.max - b.min >= 0.15 &&
+              (ch === "throttle" ||
+                (b.center - b.min >= 0.05 && b.max - b.center >= 0.05)));
+        return `<div><span>${ch}</span><strong>${this.calibrating ? (ready ? "✓ Range captured" : "Move both ways") : "—"}</strong><small>${this.calibrating ? (ch === "throttle" && this.input.profile.throttleButtons ? "Button mapping" : `${b.min.toFixed(2)} → ${b.max.toFixed(2)}`) : "Awaiting capture"}</small></div>`;
       })
       .join("");
   }
@@ -530,16 +689,19 @@ export class ControllerPage {
       return false;
     }
     const d = this.input.selected(),
-      p = this.input.profile;
+      p = this.input.profile,
+      axisChannels = this.axisChannels(p);
     if (
       !d ||
       d.id !== p.deviceId ||
       !validProfile(p) ||
-      channels.some((ch) => p.bindings[ch].axis >= d.axes.length) ||
-      new Set(channels.map((ch) => p.bindings[ch].axis)).size !== 4
+      axisChannels.some((ch) => p.bindings[ch].axis >= d.axes.length) ||
+      new Set(axisChannels.map((ch) => p.bindings[ch].axis)).size !==
+        axisChannels.length ||
+      (p.throttleButtons && !this.throttleButtonsReady(d, p))
     ) {
       this.notify(
-        "Select a controller and assign four available axes on Controllers.",
+        "Select a controller and assign available controls on Controllers.",
       );
       return false;
     }

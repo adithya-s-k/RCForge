@@ -1728,6 +1728,35 @@ body {
   gap: 9px;
   align-items: end;
 }
+.throttle-mode {
+  display: block;
+  max-width: 240px;
+  margin: 0 0 10px;
+  font-size: 8px;
+  letter-spacing: 1px;
+}
+.throttle-mode select,
+.throttle-button-mapping select {
+  margin-top: 6px;
+  padding: 7px 10px;
+  font-size: 12px;
+  background: var(--ui-raised);
+}
+.throttle-button-mapping {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+  margin: 10px 0;
+}
+.throttle-button-mapping label {
+  margin: 0;
+  font-size: 8px;
+  letter-spacing: 1px;
+}
+.throttle-button-mapping p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 .channel-assignment > label {
   margin: 0;
   font-size: 8px;
@@ -2052,6 +2081,9 @@ body {
   }
   .channel-assignment {
     grid-template-columns: 1fr auto;
+  }
+  .throttle-button-mapping {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .channel-assignment .reverse-toggle {
     grid-column: 1/-1;

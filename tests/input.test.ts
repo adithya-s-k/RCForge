@@ -41,6 +41,27 @@ describe("input normalization", () => {
     const c = mapGamepad([0, -1, 1, 0], p);
     expect(c).toEqual({ roll: 1, pitch: 0, yaw: 0, throttle: 1 });
   });
+  it("supports button throttle with gradual control and idle/max overrides", () => {
+    const p = defaultProfile();
+    p.throttleButtons = { up: 0, down: 1, idle: 2, max: 3 };
+    const buttons = (pressed: number) =>
+      Array.from({ length: 4 }, (_, i) => ({ value: i === pressed ? 1 : 0 }));
+    expect(mapGamepad([], p, buttons(0), 1, 0.4).throttle).toBeCloseTo(0.75);
+    expect(mapGamepad([], p, buttons(1), 1, 0.4).throttle).toBeCloseTo(0.05);
+    expect(mapGamepad([], p, buttons(2), 0.1, 0.4).throttle).toBe(0);
+    expect(mapGamepad([], p, buttons(3), 0.1, 0.4).throttle).toBe(1);
+    expect(mapGamepad([], p, [], 1, 0.4).throttle).toBe(0.4);
+  });
+  it("validates optional throttle button mappings and keeps old profiles valid", () => {
+    const p = defaultProfile();
+    expect(validProfile(p)).toBe(true);
+    p.throttleButtons = { up: null, down: null, idle: null, max: null };
+    expect(validProfile(p)).toBe(true);
+    p.throttleButtons = { up: 0, down: 1, idle: 2, max: 3 };
+    expect(validProfile(p)).toBe(true);
+    p.throttleButtons.max = 2;
+    expect(validProfile(p)).toBe(false);
+  });
   it("returns safe zeros for missing and nonfinite axes", () => {
     const p = defaultProfile();
     expect(mapGamepad([], p)).toEqual({
@@ -117,6 +138,32 @@ describe("device acquisition and interruption", () => {
     input.source = "controller";
     expect(input.read(0.01).throttle).toBe(0);
     expect(interrupt).toHaveBeenCalledWith("No controller detected");
+  });
+  it("integrates button throttle changes across controller reads", async () => {
+    const { input } = await setup(),
+      buttons = Array.from({ length: 4 }, () => ({
+        value: 0,
+        pressed: false,
+        touched: false,
+      })),
+      device = {
+        id: "button-gamepad",
+        index: 0,
+        connected: true,
+        mapping: "standard",
+        axes: [0, 0, 0, 0],
+        buttons,
+        timestamp: 0,
+      };
+    vi.stubGlobal("navigator", { getGamepads: () => [device] });
+    input.source = "controller";
+    input.deviceIndex = 0;
+    input.profile = defaultProfile(device.id);
+    input.profile.throttleButtons = { up: 0, down: 1, idle: 2, max: 3 };
+    expect(input.read(1).throttle).toBe(0);
+    buttons[0].value = 1;
+    expect(input.read(1).throttle).toBeCloseTo(0.35);
+    expect(input.read(1).throttle).toBeCloseTo(0.7);
   });
   it("a disconnect interrupts the selected device only", async () => {
     const { input, win, interrupt } = await setup();

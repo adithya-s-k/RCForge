@@ -8,7 +8,11 @@ import {
 } from "../input/presentation";
 import { mapGamepad } from "../input/controls";
 import { $, escape } from "./dom";
-import { InputManager, channels } from "../input/controls";
+import {
+  InputManager,
+  channels,
+  throttleButtonActions,
+} from "../input/controls";
 import { ownsKeyboard } from "../input/ui-focus";
 import {
   ActionEdges,
@@ -247,7 +251,12 @@ export class ControllerActions {
             (d.buttons[Number(binding.slice(1))]?.value ?? 0) > 0.5,
         );
       });
-    const occupied = channels.map((c) => this.input.profile.bindings[c].axis);
+    const occupied = channels
+        .filter((c) => c !== "throttle" || !this.input.profile.throttleButtons)
+        .map((c) => this.input.profile.bindings[c].axis),
+      occupiedButtons = throttleButtonActions
+        .map((action) => this.input.profile.throttleButtons?.[action])
+        .filter((index): index is number => typeof index === "number");
     if (d?.mapping === "Arduino USB") occupied.push(5); // CH6 is the firmware RUN guard.
     const radio = vtol && kind === "transmitter" && !!d && d.axes.length >= 5;
     $("vtol-radio-shortcuts").hidden = !radio;
@@ -258,6 +267,7 @@ export class ControllerActions {
       d?.buttons.length,
       d?.axes.length,
       occupied,
+      occupiedButtons,
       this.style,
       this.standard,
       this.input.source,
@@ -269,7 +279,7 @@ export class ControllerActions {
         .filter(([action]) => actionAvailable(action, vtol))
         .map(
           ([action, label]) =>
-            `<label>${label}<select data-action="${action}" ${!d || this.input.source === "keyboard" ? "disabled" : ""}><option value="none">Unassigned</option>${d?.buttons.map((_, i) => `<option value="b${i}">${escape(buttonName(i, this.style, this.standard))}</option>`).join("") ?? ""}${d?.axes.flatMap((_, i) => (occupied.includes(i) ? [] : [`<option value="a${i}+">Axis ${i + 1} high</option>`, `<option value="a${i}-">Axis ${i + 1} low</option>`])).join("") ?? ""}</select></label>`,
+            `<label>${label}<select data-action="${action}" ${!d || this.input.source === "keyboard" ? "disabled" : ""}><option value="none">Unassigned</option>${d?.buttons.map((_, i) => (occupiedButtons.includes(i) ? "" : `<option value="b${i}">${escape(buttonName(i, this.style, this.standard))}</option>`)).join("") ?? ""}${d?.axes.flatMap((_, i) => (occupied.includes(i) ? [] : [`<option value="a${i}+">Axis ${i + 1} high</option>`, `<option value="a${i}-">Axis ${i + 1} low</option>`])).join("") ?? ""}</select></label>`,
         )
         .join("");
       document
@@ -310,6 +320,8 @@ export class ControllerActions {
       Object.entries(this.bindings).filter(
         ([action, v]) =>
           actionAvailable(action, vtol) &&
+          (!v.startsWith("b") ||
+            !occupiedButtons.includes(Number(v.slice(1)))) &&
           (!v.startsWith("a") || !occupied.includes(Number(v.slice(1, -1)))),
       ),
     ) as ActionBindings;
